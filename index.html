@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KAI TỒ REVIEW AI – Dịch Phụ Đề Trung – Việt</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container">
+    <!-- HEADER -->
+    <header class="navbar">
+      <div class="brand">
+        <div class="logo-badge">KT</div>
+        <div>
+          <span class="brand-name">KAI TỒ REVIEW AI</span>
+          <span class="brand-tag">STUDIO SUBTITLE ENGINE</span>
+        </div>
+      </div>
+      <div class="server-status" id="serverStatus">
+        <span class="status-dot"></span>
+        <span id="serverStatusText">Đang kiểm tra Engine...</span>
+      </div>
+    </header>
+
+    <!-- HERO TITLE -->
+    <section class="hero">
+      <h1>DỊCH PHỤ ĐỀ TRUNG – VIỆT BẰNG AI</h1>
+      <p>Chuyên biệt cho phim review, ngôn tình & lồng tiếng Việt. Giữ nguyên 100% timestamp, hỗ trợ file dài hàng nghìn dòng.</p>
+    </section>
+
+    <!-- MAIN GRID -->
+    <main class="main-grid">
+      <!-- CỘT TRÁI: CẤU HÌNH & TỪ ĐIỂN -->
+      <aside class="sidebar">
+        <!-- CẤU HÌNH ENGINE -->
+        <div class="card">
+          <h2 class="card-title">1. Cấu hình AI Engine</h2>
+          
+          <div class="form-group">
+            <label for="engineMode">Chế độ xử lý dịch thuật</label>
+            <select id="engineMode">
+              <option value="local">Local GPU: HachimiMT-60-zh-vi (Khuyên dùng)</option>
+              <option value="openai_compat">Cloud API (OpenAI / Groq / OpenRouter)</option>
+            </select>
+          </div>
+
+          <div id="localConfigBox">
+            <div class="form-group">
+              <label for="localEndpoint">Địa chỉ Backend Local</label>
+              <input type="text" id="localEndpoint" value="http://127.0.0.1:8000" />
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPingServer">Kiểm tra kết nối GPU</button>
+          </div>
+
+          <div id="cloudConfigBox" class="hidden">
+            <div class="form-group">
+              <label for="cloudBaseUrl">API Base URL</label>
+              <input type="text" id="cloudBaseUrl" value="https://api.groq.com/openai/v1" placeholder="https://api.openai.com/v1" />
+            </div>
+            <div class="form-group">
+              <label for="cloudModel">Tên Model</label>
+              <input type="text" id="cloudModel" value="llama-3.3-70b-versatile" />
+            </div>
+            <div class="form-group">
+              <label for="cloudApiKey">API Key (Chỉ lưu trên trình duyệt của bạn)</label>
+              <input type="password" id="cloudApiKey" placeholder="sk-... hoặc gsk_..." />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="translateStyle">Văn phong dịch</label>
+              <select id="translateStyle">
+                <option value="natural">Tự nhiên (Lồng tiếng phim)</option>
+                <option value="literal">Sát nghĩa gốc</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="batchSize">Số câu / lượt gửi</label>
+              <input type="number" id="batchSize" value="15" min="1" max="50" />
+            </div>
+          </div>
+        </div>
+
+        <!-- TỪ ĐIỂN NHÂN VẬT -->
+        <div class="card">
+          <div class="card-header-flex">
+            <h2 class="card-title">2. Từ điển tên nhân vật</h2>
+            <button type="button" class="btn-text" id="btnResetDict">Mặc định</button>
+          </div>
+          <p class="hint">Tự động thay thế và giữ đồng nhất tên Hán Việt xuyên suốt tập phim.</p>
+          
+          <div class="dict-input-row">
+            <input type="text" id="zhNameInput" placeholder="Tên Trung (VD: 苏纸柔)" />
+            <input type="text" id="viNameInput" placeholder="Tên Việt (VD: Tô Chỉ Nhu)" />
+            <button type="button" class="btn btn-primary btn-icon" id="btnAddDict" title="Thêm tên">+</button>
+          </div>
+
+          <div class="dict-list" id="dictList"></div>
+        </div>
+      </aside>
+
+      <!-- CỘT PHẢI: TẢI FILE, TIẾN TRÌNH & XEM TRƯỚC -->
+      <section class="workspace">
+        <!-- UPLOAD ZONE -->
+        <div class="card upload-card">
+          <div class="drop-zone" id="dropZone">
+            <input type="file" id="srtFileInput" accept=".srt" hidden />
+            <div class="drop-icon">📄</div>
+            <h3 id="fileNameDisplay">Kéo thả file phụ đề tiếng Trung (.SRT) vào đây</h3>
+            <p id="fileMetaDisplay">Hoặc bấm để chọn file từ máy tính / điện thoại (Hỗ trợ file > 30 phút)</p>
+            <div class="upload-actions">
+              <button type="button" class="btn btn-secondary" id="btnSelectFile">Chọn file .SRT</button>
+              <button type="button" class="btn btn-outline" id="btnLoadSample">Dùng file mẫu kiểm thử</button>
+            </div>
+          </div>
+
+          <!-- THANH ĐIỀU KHIỂN DỊCH -->
+          <div class="control-bar">
+            <button type="button" class="btn btn-primary btn-lg" id="btnStartTranslate" disabled>
+              ▶ BẮT ĐẦU DỊCH
+            </button>
+            <button type="button" class="btn btn-danger hidden" id="btnStopTranslate">
+              ⏹ TẠM DỪNG
+            </button>
+            <button type="button" class="btn btn-secondary" id="btnResumeStorage" title="Khôi phục bản dịch dang dở gần nhất">
+              ↺ Khôi phục phiên cũ
+            </button>
+          </div>
+
+          <!-- THANH TIẾN TRÌNH & THỐNG KÊ -->
+          <div class="progress-section">
+            <div class="progress-stats">
+              <span id="progressLabel">Sẵn sàng tải file</span>
+              <span id="progressPercent">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressBar" style="width: 0%"></div>
+            </div>
+            <div class="metrics-grid">
+              <div class="metric-box">
+                <span class="metric-val" id="statTotal">0</span>
+                <span class="metric-lbl">Tổng số đoạn</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-val text-success" id="statTranslated">0</span>
+                <span class="metric-lbl">Đã dịch xong</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-val text-warning" id="statRemaining">0</span>
+                <span class="metric-lbl">Chưa dịch / Thiếu</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-val text-info" id="statTimeErrors">0</span>
+                <span class="metric-lbl">Lỗi Timestamp</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KHU VỰC XEM TRƯỚC & CHỈNH SỬA -->
+        <div class="card preview-card">
+          <div class="preview-header">
+            <div>
+              <h2 class="card-title">Xem trước & Chỉnh sửa trực tiếp</h2>
+              <span class="hint">Bấm trực tiếp vào ô tiếng Việt để sửa lời thoại trước khi xuất file</span>
+            </div>
+            <div class="preview-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnFilterMissing">Lọc câu chưa dịch</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnCopySrt" disabled>📋 Sao chép SRT</button>
+              <button type="button" class="btn btn-success" id="btnDownloadSrt" disabled>⬇ TẢI FILE SRT TIẾNG VIỆT</button>
+            </div>
+          </div>
+
+          <div class="subtitle-table-wrapper" id="subtitleContainer">
+            <div class="empty-state">
+              Chưa có dữ liệu phụ đề. Hãy tải file <strong>.srt</strong> tiếng Trung lên để bắt đầu.
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
