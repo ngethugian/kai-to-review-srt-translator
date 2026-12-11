@@ -1,5 +1,5 @@
 // ============================================================================
-// KAI TỒ REVIEW AI – CORE SRT PARSER, BATCH TRANSLATOR & STATE MANAGER
+// KAI TỒ REVIEW AI – 100% GITHUB PAGES (NO PYTHON REQUIRED)
 // ============================================================================
 
 const DEFAULT_DICTIONARY = [
@@ -30,28 +30,53 @@ const SAMPLE_SRT_CONTENT = `1
 00:00:16,000 --> 00:00:19,200
 赵雪儿在门外偷听，脸色瞬间变得惨白。`;
 
-// State toàn cục
-let subtitles = []; // { index, startTime, endTime, rawTime, zhText, viText, timeValid }
+let subtitles = [];
 let dictionary = [];
 let currentFileName = "output_vi.srt";
 let isTranslating = false;
 let abortFlag = false;
 let filterOnlyMissing = false;
 
-const STORAGE_KEY_DATA = "kaito_srt_autosave_v1";
-const STORAGE_KEY_DICT = "kaito_srt_dictionary_v1";
-const STORAGE_KEY_CFG = "kaito_srt_config_v1";
+const STORAGE_KEY_DATA = "kaito_srt_gh_autosave_v1";
+const STORAGE_KEY_DICT = "kaito_srt_gh_dictionary_v1";
+const STORAGE_KEY_CFG = "kaito_srt_gh_config_v1";
 
-// DOM Elements
 const el = (id) => document.getElementById(id);
 
-// Khởi tạo ứng dụng
 document.addEventListener("DOMContentLoaded", () => {
+  upgradeUIForGitHubOnly();
   loadConfig();
   loadDictionary();
   bindEvents();
-  checkBackendHealth();
+  updateStatusBadge();
 });
+
+// Tự động điều chỉnh giao diện để không phụ thuộc Python/Backend local
+function upgradeUIForGitHubOnly() {
+  const modeSelect = el("engineMode");
+  if (modeSelect) {
+    modeSelect.innerHTML = `
+      <option value="cloud">API Miễn phí / Cloud LLM (Dịch chuẩn ngữ cảnh)</option>
+      <option value="dict_only">Chỉ áp dụng Từ điển & Dọn SRT (Không cần API)</option>
+    `;
+  }
+  const localBox = el("localConfigBox");
+  if (localBox) localBox.classList.add("hidden");
+  const cloudBox = el("cloudConfigBox");
+  if (cloudBox) cloudBox.classList.remove("hidden");
+}
+
+function updateStatusBadge() {
+  const dot = document.querySelector(".status-dot");
+  const txt = el("serverStatusText");
+  const mode = el("engineMode").value;
+  if (!dot || !txt) return;
+
+  dot.className = "status-dot online";
+  txt.textContent = mode === "cloud"
+    ? "GitHub Pages • Cloud API Ready"
+    : "GitHub Pages • Offline Dictionary Mode";
+}
 
 function showToast(msg) {
   const toast = el("toast");
@@ -62,26 +87,24 @@ function showToast(msg) {
 }
 
 // ----------------------------------------------------------------------------
-// 1. QUẢN LÝ CẤU HÌNH & TỪ ĐIỂN NHÂN VẬT
+// 1. CẤU HÌNH & TỪ ĐIỂN NHÂN VẬT
 // ----------------------------------------------------------------------------
 function loadConfig() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_CFG) || "{}");
     if (saved.engineMode) el("engineMode").value = saved.engineMode;
-    if (saved.localEndpoint) el("localEndpoint").value = saved.localEndpoint;
     if (saved.cloudBaseUrl) el("cloudBaseUrl").value = saved.cloudBaseUrl;
     if (saved.cloudModel) el("cloudModel").value = saved.cloudModel;
     if (saved.cloudApiKey) el("cloudApiKey").value = saved.cloudApiKey;
     if (saved.translateStyle) el("translateStyle").value = saved.translateStyle;
     if (saved.batchSize) el("batchSize").value = saved.batchSize;
-    toggleEngineInputs();
+    toggleModePanels();
   } catch (e) {}
 }
 
 function saveConfig() {
   const cfg = {
     engineMode: el("engineMode").value,
-    localEndpoint: el("localEndpoint").value.trim(),
     cloudBaseUrl: el("cloudBaseUrl").value.trim(),
     cloudModel: el("cloudModel").value.trim(),
     cloudApiKey: el("cloudApiKey").value.trim(),
@@ -91,14 +114,12 @@ function saveConfig() {
   localStorage.setItem(STORAGE_KEY_CFG, JSON.stringify(cfg));
 }
 
-function toggleEngineInputs() {
+function toggleModePanels() {
   const mode = el("engineMode").value;
-  if (mode === "local") {
-    el("localConfigBox").classList.remove("hidden");
-    el("cloudConfigBox").classList.add("hidden");
-  } else {
-    el("localConfigBox").classList.add("hidden");
+  if (mode === "cloud") {
     el("cloudConfigBox").classList.remove("hidden");
+  } else {
+    el("cloudConfigBox").classList.add("hidden");
   }
 }
 
@@ -139,26 +160,43 @@ function renderDictionary() {
   });
 }
 
-// Áp dụng từ điển trước và sau khi dịch để đảm bảo đồng nhất tên nhân vật 100%
-function applyDictionaryPreProcess(text) {
-  let processed = text;
-  // Sắp xếp từ dài đến ngắn để tránh thay thế nhầm tên con
+function applyDictionary(text) {
+  let out = String(text || "");
   const sorted = [...dictionary].sort((a, b) => b.zh.length - a.zh.length);
   sorted.forEach((entry) => {
     if (entry.zh && entry.vi) {
-      processed = processed.split(entry.zh).join(entry.vi);
+      out = out.split(entry.zh).join(entry.vi);
     }
   });
-  return processed;
+  return out;
+}
+
+function normalizePunctuation(text) {
+  const map = {
+    "，": ", ",
+    "。": ".",
+    "！": "!",
+    "？": "?",
+    "：": ": ",
+    "；": "; ",
+    "（": " (",
+    "）": ") ",
+    "“": '"',
+    "”": '"'
+  };
+  let s = String(text || "");
+  for (const [k, v] of Object.entries(map)) {
+    s = s.split(k).join(v);
+  }
+  return s.replace(/\s+/g, " ").trim();
 }
 
 // ----------------------------------------------------------------------------
-// 2. PHÂN TÍCH CẤU TRÚC FILE SRT & KIỂM TRA TIMESTAMP
+// 2. PHÂN TÍCH & TẠO FILE SRT
 // ----------------------------------------------------------------------------
 const SRT_TIME_REGEX = /^(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})/;
 
 function parseSRT(rawText) {
-  // Chuẩn hóa xuống dòng & loại bỏ BOM UTF-8
   const cleanText = rawText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
   if (!cleanText) return [];
 
@@ -169,8 +207,7 @@ function parseSRT(rawText) {
     const lines = block.split("\n").map((l) => l.trimEnd());
     if (lines.length < 2) return;
 
-    // Tìm dòng chứa timestamp (đề phòng file SRT có dòng trống hoặc số thứ tự lệch)
-    let timeLineIdx = lines.findIndex((l) => SRT_TIME_REGEX.test(l.trim()));
+    const timeLineIdx = lines.findIndex((l) => SRT_TIME_REGEX.test(l.trim()));
     if (timeLineIdx === -1) return;
 
     const seqNumber = timeLineIdx > 0 ? lines[timeLineIdx - 1].trim() : String(idx + 1);
@@ -197,106 +234,38 @@ function parseSRT(rawText) {
 }
 
 function buildSRTString() {
-  return subtitles
-    .map((item) => {
-      const finalContent = item.viText && item.viText.trim() !== "" ? item.viText.trim() : item.zhText;
-      return `${item.index}\n${item.rawTime}\n${finalContent}`;
-    })
-    .join("\n\n") + "\n";
+  return (
+    subtitles
+      .map((item) => {
+        const finalContent = item.viText && item.viText.trim() !== "" ? item.viText.trim() : item.zhText;
+        return `${item.index}\n${item.rawTime}\n${finalContent}`;
+      })
+      .join("\n\n") + "\n"
+  );
 }
 
 // ----------------------------------------------------------------------------
-// 3. KẾT NỐI BACKEND & DỊCH THEO BATCH LỚN
+// 3. DỊCH THEO BATCH (CLOUD API HOẶC DỌN TỪ ĐIỂN OFFLINE)
 // ----------------------------------------------------------------------------
-async function checkBackendHealth() {
-  const dot = document.querySelector(".status-dot");
-  const txt = el("serverStatusText");
-  const mode = el("engineMode").value;
-
-  if (mode !== "local") {
-    dot.className = "status-dot online";
-    txt.textContent = "Cloud API Mode sẵn sàng";
-    return;
-  }
-
-  const endpoint = el("localEndpoint").value.trim();
-  try {
-    const res = await fetch(`${endpoint}/health`, { method: "GET" });
-    if (res.ok) {
-      const data = await res.json();
-      dot.className = "status-dot online";
-      txt.textContent = `GPU Online: ${data.model || "HachimiMT-60-zh-vi"}`;
-    } else {
-      throw new Error("Server error");
-    }
-  } catch (e) {
-    dot.className = "status-dot offline";
-    txt.textContent = "Local GPU chưa bật (Xem README)";
-  }
-}
-
-async function translateBatchWithRetry(items, maxRetries = 3) {
-  const mode = el("engineMode").value;
-  const style = el("translateStyle").value;
-
-  // Tiền xử lý tên nhân vật từ từ điển trước khi đưa vào mô hình dịch
-  const preparedTexts = items.map((item) => {
-    if (!item.zhText || !/[\u4e00-\u9fa5]/.test(item.zhText)) {
-      return item.zhText; // Không có chữ Hán thì giữ nguyên
-    }
-    return applyDictionaryPreProcess(item.zhText);
-  });
-
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      if (mode === "local") {
-        const endpoint = el("localEndpoint").value.trim();
-        const res = await fetch(`${endpoint}/translate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            texts: preparedTexts,
-            style: style,
-            dictionary: dictionary
-          })
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        if (!Array.isArray(data.translations) || data.translations.length !== items.length) {
-          throw new Error("Số lượng câu trả về không khớp với đầu vào");
-        }
-        return data.translations;
-      } else {
-        // Cloud OpenAI-Compatible API
-        return await translateViaCloudLLM(preparedTexts, style);
-      }
-    } catch (err) {
-      console.warn(`Lỗi dịch lần ${attempt}/${maxRetries}:`, err);
-      if (attempt === maxRetries) throw err;
-      await new Promise((r) => setTimeout(r, 1500 * attempt));
-    }
-  }
-}
-
 async function translateViaCloudLLM(texts, style) {
   const baseUrl = el("cloudBaseUrl").value.trim().replace(/\/+$/, "");
   const model = el("cloudModel").value.trim();
   const apiKey = el("cloudApiKey").value.trim();
-  if (!apiKey) throw new Error("Vui lòng nhập API Key cho chế độ Cloud API");
+  if (!apiKey) throw new Error("Vui lòng nhập API Key (hoặc chuyển sang chế độ Không cần API)");
 
   const dictStr = dictionary.map((d) => `${d.zh} = ${d.vi}`).join("; ");
   const styleDesc =
     style === "natural"
-      ? "Văn phong tự nhiên, giàu cảm xúc như phim lồng tiếng Việt, đại từ xưng hô chuẩn hoàn cảnh (anh/em, tôi/cô, huynh/muội, bản tọa...)."
-      : "Dịch sát nghĩa gốc, rõ ràng, giữ nguyên sắc thái câu.";
+      ? "Văn phong tự nhiên, dễ nghe như phim lồng tiếng Việt, xưng hô phù hợp hoàn cảnh."
+      : "Dịch sát nghĩa gốc, giữ nguyên sắc thái câu.";
 
   const systemPrompt = `Bạn là chuyên gia dịch phụ đề phim Trung Quốc sang tiếng Việt.
 Quy tắc BẮT BUỘC:
 1. Dịch đầy đủ 100% từng dòng trong mảng JSON đầu vào, không bỏ sót, không gộp dòng, không tóm tắt.
-2. Dịch cả lời thoại, tiếng động và mô tả hành động trong ngoặc.
+2. Dịch cả lời thoại, tiếng động và mô tả hành động.
 3. Từ điển tên nhân vật bắt buộc: [${dictStr}]. Ưu tiên tên Hán Việt chuẩn.
 4. ${styleDesc}
-5. Trả về DUY NHẤT một JSON object dạng {"translations": ["câu 1", "câu 2", ...]} có độ dài mảng bằng CHÍNH XÁC mảng đầu vào.`;
+5. Trả về DUY NHẤT JSON object dạng {"translations": ["câu 1", "câu 2", ...]} có độ dài mảng bằng CHÍNH XÁC mảng đầu vào.`;
 
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
@@ -317,16 +286,40 @@ Quy tắc BẮT BUỘC:
 
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Cloud API lỗi (${res.status}): ${errText}`);
+    throw new Error(`Lỗi API (${res.status}): ${errText}`);
   }
 
   const data = await res.json();
-  const rawContent = data.choices[0].message.content;
-  const parsed = JSON.parse(rawContent);
+  const parsed = JSON.parse(data.choices[0].message.content);
   if (!Array.isArray(parsed.translations) || parsed.translations.length !== texts.length) {
-    throw new Error("Cloud API trả về sai số lượng dòng phụ đề");
+    throw new Error("API trả về sai số lượng dòng");
   }
   return parsed.translations;
+}
+
+async function translateBatchWithRetry(items, maxRetries = 3) {
+  const mode = el("engineMode").value;
+  const style = el("translateStyle").value;
+
+  const prepared = items.map((item) => {
+    if (!item.zhText || !/[\u4e00-\u9fa5]/.test(item.zhText)) {
+      return item.zhText;
+    }
+    return applyDictionary(item.zhText);
+  });
+
+  if (mode === "dict_only") {
+    return prepared.map((t) => normalizePunctuation(t));
+  }
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      return await translateViaCloudLLM(prepared, style);
+    } catch (err) {
+      if (attempt === maxRetries) throw err;
+      await new Promise((r) => setTimeout(r, 1200 * attempt));
+    }
+  }
 }
 
 async function startTranslationProcess() {
@@ -341,10 +334,9 @@ async function startTranslationProcess() {
   const batchSize = Math.max(1, Math.min(50, parseInt(el("batchSize").value, 10) || 15));
 
   try {
-    // Chỉ dịch những câu chưa có bản dịch (hỗ trợ dịch tiếp sau khi tạm dừng hoặc lỗi)
     for (let i = 0; i < subtitles.length; i += batchSize) {
       if (abortFlag) {
-        showToast("Đã tạm dừng dịch. Tiến trình đã được lưu tự động.");
+        showToast("Đã tạm dừng. Tiến trình đã được lưu.");
         break;
       }
 
@@ -363,13 +355,11 @@ async function startTranslationProcess() {
         continue;
       }
 
-      el("progressLabel").textContent = `Đang dịch đoạn ${i + 1} – ${Math.min(i + batchSize, subtitles.length)} / ${subtitles.length}...`;
-
+      el("progressLabel").textContent = `Đang xử lý đoạn ${i + 1} – ${Math.min(i + batchSize, subtitles.length)} / ${subtitles.length}...`;
       const translatedList = await translateBatchWithRetry(sliceItems, 3);
 
       sliceIndices.forEach((subIdx, k) => {
-        // Hậu xử lý đảm bảo tên nhân vật chuẩn từ điển
-        subtitles[subIdx].viText = applyDictionaryPreProcess(translatedList[k] || "");
+        subtitles[subIdx].viText = applyDictionary(translatedList[k] || "");
       });
 
       autoSaveProgress();
@@ -378,12 +368,12 @@ async function startTranslationProcess() {
     }
 
     if (!abortFlag) {
-      el("progressLabel").textContent = "Hoàn tất dịch 100% phụ đề!";
-      showToast("Dịch hoàn tất! Hãy kiểm tra và tải file SRT tiếng Việt.");
+      el("progressLabel").textContent = "Hoàn tất 100%!";
+      showToast("Xử lý xong! Bạn có thể sửa và tải file SRT tiếng Việt.");
     }
   } catch (err) {
     el("progressLabel").textContent = `Dừng do lỗi: ${err.message}`;
-    showToast(`Lỗi: ${err.message}. Bạn có thể bấm Bắt đầu dịch để dịch tiếp từ chỗ dừng.`);
+    showToast(err.message);
   } finally {
     isTranslating = false;
     el("btnStartTranslate").classList.remove("hidden");
@@ -405,31 +395,26 @@ function autoSaveProgress() {
         subtitles
       })
     );
-  } catch (e) {
-    console.warn("Bộ nhớ trình duyệt đầy, bỏ qua autosave:", e);
-  }
+  } catch (e) {}
 }
 
 function restoreProgress() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_DATA);
-    if (!raw) {
-      showToast("Không tìm thấy phiên dịch nào được lưu trước đó.");
-      return;
-    }
+    if (!raw) return showToast("Không có phiên dịch nào được lưu.");
     const saved = JSON.parse(raw);
     if (Array.isArray(saved.subtitles) && saved.subtitles.length > 0) {
       subtitles = saved.subtitles;
-      currentFileName = saved.fileName || "restored_vi.srt";
+      currentFileName = saved.fileName || "restored_VI.srt";
       el("fileNameDisplay").textContent = `Đã khôi phục: ${currentFileName}`;
       el("fileMetaDisplay").textContent = `Lưu lúc: ${new Date(saved.updatedAt).toLocaleString("vi-VN")}`;
       el("btnStartTranslate").disabled = false;
       updateMetricsAndProgress();
       renderSubtitles();
-      showToast("Khôi phục tiến trình thành công!");
+      showToast("Đã khôi phục tiến trình!");
     }
   } catch (e) {
-    showToast("Dữ liệu khôi phục bị hỏng.");
+    showToast("Lỗi khôi phục dữ liệu.");
   }
 }
 
@@ -461,7 +446,6 @@ function renderSubtitles() {
   }
 
   const fragment = document.createDocumentFragment();
-
   subtitles.forEach((item, idx) => {
     const isMissing = !item.viText || item.viText.trim() === "";
     if (filterOnlyMissing && !isMissing) return;
@@ -470,9 +454,7 @@ function renderSubtitles() {
     row.className = `sub-row ${isMissing ? "missing" : ""}`;
     row.innerHTML = `
       <div class="sub-id">#${escapeHtml(item.index)}</div>
-      <div class="sub-time" style="${item.timeValid ? "" : "color:#ef4444"}">
-        ${escapeHtml(item.rawTime)}
-      </div>
+      <div class="sub-time" style="${item.timeValid ? "" : "color:#ef4444"}">${escapeHtml(item.rawTime)}</div>
       <div class="sub-zh">${escapeHtml(item.zhText)}</div>
       <div>
         <textarea class="sub-vi-edit" data-idx="${idx}" placeholder="Chưa dịch...">${escapeHtml(item.viText)}</textarea>
@@ -497,13 +479,13 @@ function renderSubtitles() {
 function handleFileLoaded(text, fileName) {
   const parsed = parseSRT(text);
   if (parsed.length === 0) {
-    showToast("Không đọc được nội dung SRT hợp lệ. Hãy kiểm tra định dạng file!");
+    showToast("Không đọc được file SRT hợp lệ!");
     return;
   }
   subtitles = parsed;
   currentFileName = fileName.replace(/\.srt$/i, "") + "_VI.srt";
   el("fileNameDisplay").textContent = fileName;
-  el("fileMetaDisplay").textContent = `Đã phân tích thành công ${parsed.length} đoạn phụ đề.`;
+  el("fileMetaDisplay").textContent = `Đã phân tích ${parsed.length} đoạn phụ đề.`;
   el("btnStartTranslate").disabled = false;
   autoSaveProgress();
   updateMetricsAndProgress();
@@ -513,15 +495,7 @@ function handleFileLoaded(text, fileName) {
 
 function downloadSRTFile() {
   if (subtitles.length === 0) return;
-
-  const missingCount = subtitles.filter((s) => !s.viText || s.viText.trim() === "").length;
-  if (missingCount > 0) {
-    const ok = confirm(`Cảnh báo: Còn ${missingCount} đoạn chưa được dịch (sẽ giữ nguyên tiếng Trung). Bạn vẫn muốn xuất file chứ?`);
-    if (!ok) return;
-  }
-
   const srtOutput = buildSRTString();
-  // Thêm UTF-8 BOM để Windows Notepad, CapCut và Premiere hiển thị tiếng Việt chuẩn 100%
   const blob = new Blob(["\uFEFF" + srtOutput], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -531,7 +505,7 @@ function downloadSRTFile() {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-  showToast(`Đã tải xuống ${currentFileName}`);
+  showToast(`Đã tải ${currentFileName}`);
 }
 
 function escapeHtml(str) {
@@ -543,24 +517,19 @@ function escapeHtml(str) {
 }
 
 // ----------------------------------------------------------------------------
-// 5. GẮN SỰ KIỆN GIAO DIỆN
+// 5. GẮN SỰ KIỆN
 // ----------------------------------------------------------------------------
 function bindEvents() {
   el("engineMode").addEventListener("change", () => {
-    toggleEngineInputs();
+    toggleModePanels();
     saveConfig();
-    checkBackendHealth();
-  });
-
-  el("btnPingServer").addEventListener("click", () => {
-    saveConfig();
-    checkBackendHealth();
+    updateStatusBadge();
   });
 
   el("btnAddDict").addEventListener("click", () => {
     const zh = el("zhNameInput").value.trim();
     const vi = el("viNameInput").value.trim();
-    if (!zh || !vi) return showToast("Vui lòng nhập đủ tên Trung và tên Việt!");
+    if (!zh || !vi) return showToast("Nhập đủ tên Trung và tên Việt!");
     dictionary.unshift({ zh, vi });
     el("zhNameInput").value = "";
     el("viNameInput").value = "";
@@ -571,7 +540,7 @@ function bindEvents() {
   el("btnResetDict").addEventListener("click", () => {
     dictionary = [...DEFAULT_DICTIONARY];
     saveDictionary();
-    showToast("Đã khôi phục từ điển nhân vật mặc định.");
+    showToast("Đã đặt lại từ điển mặc định.");
   });
 
   el("btnSelectFile").addEventListener("click", () => el("srtFileInput").click());
@@ -584,7 +553,6 @@ function bindEvents() {
     reader.readAsText(file, "UTF-8");
   });
 
-  // Drag & Drop
   const dz = el("dropZone");
   dz.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -621,7 +589,7 @@ function bindEvents() {
 
   el("btnCopySrt").addEventListener("click", async () => {
     await navigator.clipboard.writeText(buildSRTString());
-    showToast("Đã sao chép toàn bộ nội dung SRT vào bộ nhớ tạm!");
+    showToast("Đã sao chép SRT!");
   });
 
   el("btnDownloadSrt").addEventListener("click", downloadSRTFile);
